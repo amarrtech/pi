@@ -307,13 +307,32 @@ describe("generateSummary reasoning options", () => {
 			settings: { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 },
 		};
 
+		// Regression for #11090: both physical requests can return different models and usage.
+		const historyUsage = { ...mockSummaryResponse.usage, cacheRead: 3, totalTokens: 23 };
+		completeSimpleMock.mockResolvedValueOnce({
+			...mockSummaryResponse,
+			provider: "gateway",
+			responseModel: "routed-model",
+			usage: historyUsage,
+		});
 		const result = await compact(preparation, createModel(false), "test-key");
 
+		expect(result.usageCalls).toEqual([
+			{ id: expect.any(String), provider: "gateway", model: "routed-model", usage: historyUsage },
+			{
+				id: expect.any(String),
+				provider: "anthropic",
+				model: mockSummaryResponse.model,
+				usage: mockSummaryResponse.usage,
+			},
+		]);
+		expect(result.usageCalls?.[0].id).not.toBe(result.usageCalls?.[1].id);
 		expect(result.usage).toEqual({
 			...mockSummaryResponse.usage,
 			input: 20,
 			output: 20,
-			totalTokens: 40,
+			cacheRead: 3,
+			totalTokens: 43,
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, totalFromProvider: false },
 		});
 	});

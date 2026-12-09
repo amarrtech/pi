@@ -373,10 +373,60 @@ describe("AgentSession compaction characterization", () => {
 
 		const compactionEntries = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
 		expect(result.usage).toEqual(createUsage(10));
+		expect(result.usageCalls).toEqual([
+			{
+				id: expect.any(String),
+				provider: harness.getModel().provider,
+				model: harness.getModel().id,
+				usage: createUsage(10),
+			},
+		]);
+		expect(compactionEntries[0]?.usageCalls).toEqual(result.usageCalls);
 		expect(compactionEntries).toHaveLength(1);
 		expect(compactionEntries[0]?.type === "compaction" ? compactionEntries[0].usage : undefined).toEqual(
 			createUsage(10),
 		);
+	});
+
+	it("emits the new compaction entry even when two summaries have the same text", async () => {
+		// Regression for #11090: consumers key native summary requests by their persisted call IDs.
+		const eventEntryIds: string[] = [];
+		const harness = await createHarness({
+			extensionFactories: [
+				(pi) => {
+					pi.on("session_compact", (event) => {
+						eventEntryIds.push(event.compactionEntry.id);
+					});
+				},
+			],
+		});
+		harnesses.push(harness);
+		useSummaryStreamFn(harness, "same summary");
+		seedCompactableSession(harness);
+		await harness.session.compact();
+		seedCompactableSession(harness);
+		await harness.session.compact();
+		const entries = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+		expect(eventEntryIds).toEqual(entries.map((entry) => entry.id));
+	});
+
+	it("persists the native branch summary call with its own usage", async () => {
+		// Regression for #11090: a branch summary makes a billable request outside an assistant turn.
+		const harness = await createHarness();
+		harnesses.push(harness);
+		seedCompactableSession(harness);
+		const target = harness.sessionManager.getEntries()[0];
+		useSummaryStreamFn(harness, "branch summary");
+		const { summaryEntry } = await harness.session.navigateTree(target.id, { summarize: true });
+		expect(summaryEntry?.usageCalls).toEqual([
+			{
+				id: expect.any(String),
+				provider: harness.getModel().provider,
+				model: harness.getModel().id,
+				usage: createUsage(10),
+			},
+		]);
+		expect(summaryEntry?.usage).toEqual(createUsage(10));
 	});
 
 	it("auto-compacts with a custom streamFn when registry auth is absent", async () => {
@@ -391,6 +441,8 @@ describe("AgentSession compaction characterization", () => {
 		const compactionEntries = harness.sessionManager.getEntries().filter((entry) => entry.type === "compaction");
 		const compactionEnd = harness.eventsOfType("compaction_end").at(-1);
 		expect(compactionEntries).toHaveLength(1);
+		expect(compactionEntries[0]?.usageCalls).toHaveLength(1);
+		expect(compactionEnd?.result?.usageCalls).toEqual(compactionEntries[0]?.usageCalls);
 		expect(compactionEnd?.result?.estimatedTokensAfter).toBeGreaterThan(0);
 		expect(getStreamCallCount()).toBe(1);
 	});

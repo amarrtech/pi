@@ -1,5 +1,23 @@
-import type { Usage } from "@earendil-works/pi-ai/compat";
+import { uuidv7 } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Usage } from "@earendil-works/pi-ai/compat";
 import type { SessionEntry } from "./session-manager.ts";
+
+/** A single completed summary request included in its session entry's aggregate usage. */
+export interface SummaryUsageCall {
+	id: string;
+	provider: string;
+	model: string;
+	usage: Usage;
+}
+
+export function summaryUsageCall(response: AssistantMessage): SummaryUsageCall {
+	return {
+		id: uuidv7(),
+		provider: response.provider,
+		model: response.responseModel ?? response.model,
+		usage: response.usage,
+	};
+}
 
 export interface UsageTotals {
 	input: number;

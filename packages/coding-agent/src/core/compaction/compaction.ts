@@ -33,7 +33,7 @@ import {
 	type SessionProjection,
 	sessionEntryToContextMessages,
 } from "../session-manager.ts";
-import { combineUsage } from "../usage-totals.ts";
+import { combineUsage, type SummaryUsageCall, summaryUsageCall } from "../usage-totals.ts";
 import {
 	computeFileLists,
 	createFileOps,
@@ -109,6 +109,7 @@ export interface CompactionResult<T = unknown> {
 	estimatedTokensAfter?: number;
 	/** Usage from the LLM call(s) that generated this summary, if available */
 	usage?: Usage;
+	usageCalls?: SummaryUsageCall[];
 	/** Extension-specific data (e.g., ArtifactIndex, version markers for structured compaction) */
 	details?: T;
 }
@@ -711,7 +712,7 @@ export async function generateSummaryWithUsage(
 	retry?: RetryPolicy,
 	callbacks?: RetryCallbacks,
 	sessionId?: string,
-): Promise<{ text: string; usage: Usage }> {
+): Promise<{ text: string } & SummaryUsageCall> {
 	// Use update prompt if we have a previous summary, otherwise initial prompt
 	let basePrompt = previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
 	if (customInstructions) {
@@ -751,7 +752,7 @@ export async function generateSummaryWithUsage(
 
 	const textContent = contentText(response.content);
 
-	return { text: textContent, usage: response.usage };
+	return { text: textContent, ...summaryUsageCall(response) };
 }
 
 // ============================================================================
@@ -977,13 +978,12 @@ export async function compact(
 
 	// Generate summaries and merge into one
 	let summary: string;
-	let summaryUsage: Usage;
+	const usageCalls: SummaryUsageCall[] = [];
 
 	if (isSplitTurn && turnPrefixMessages.length > 0) {
 		let historyText = previousSummary ?? "No prior history.";
-		let historyUsage: Usage | undefined;
 		if (messagesToSummarize.length > 0) {
-			const historyResult = await generateSummaryWithUsage(
+			const { text, ...historyCall } = await generateSummaryWithUsage(
 				messagesToSummarize,
 				model,
 				undefined,
@@ -999,10 +999,10 @@ export async function compact(
 				callbacks,
 				sessionId,
 			);
-			historyText = historyResult.text;
-			historyUsage = historyResult.usage;
+			historyText = text;
+			usageCalls.push(historyCall);
 		}
-		const turnPrefixResult = await generateTurnPrefixSummary(
+		const { text: prefixText, ...prefixCall } = await generateTurnPrefixSummary(
 			turnPrefixMessages,
 			model,
 			apiKey,
@@ -1016,12 +1016,12 @@ export async function compact(
 			sessionId,
 			customInstructions,
 		);
+		usageCalls.push(prefixCall);
 		// Merge into single summary
-		summary = `${historyText}\n\n---\n\n**Turn Context (split turn):**\n\n${turnPrefixResult.text}`;
-		summaryUsage = historyUsage ? combineUsage(historyUsage, turnPrefixResult.usage) : turnPrefixResult.usage;
+		summary = `${historyText}\n\n---\n\n**Turn Context (split turn):**\n\n${prefixText}`;
 	} else {
 		// Just generate history summary
-		const result = await generateSummaryWithUsage(
+		const { text, ...historyCall } = await generateSummaryWithUsage(
 			messagesToSummarize,
 			model,
 			undefined,
@@ -1037,8 +1037,8 @@ export async function compact(
 			callbacks,
 			sessionId,
 		);
-		summary = result.text;
-		summaryUsage = result.usage;
+		summary = text;
+		usageCalls.push(historyCall);
 	}
 
 	// Compute file lists and append to summary
@@ -1053,7 +1053,8 @@ export async function compact(
 		summary,
 		firstKeptEntryId,
 		tokensBefore,
-		usage: summaryUsage,
+		usage: usageCalls.map((call) => call.usage).reduce(combineUsage),
+		usageCalls,
 		details: { readFiles, modifiedFiles } as CompactionDetails,
 	};
 }
@@ -1074,7 +1075,7 @@ async function generateTurnPrefixSummary(
 	callbacks?: RetryCallbacks,
 	sessionId?: string,
 	customInstructions?: string,
-): Promise<{ text: string; usage: Usage }> {
+): Promise<{ text: string } & SummaryUsageCall> {
 	const llmMessages = convertToLlm(messages);
 	const conversationText = serializeConversation(llmMessages);
 	let promptText = `# Conversation\n${conversationText}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
@@ -1101,6 +1102,6 @@ async function generateTurnPrefixSummary(
 
 	return {
 		text: contentText(response.content),
-		usage: response.usage,
+		...summaryUsageCall(response),
 	};
 }

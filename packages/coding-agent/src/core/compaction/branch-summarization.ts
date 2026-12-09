@@ -21,6 +21,7 @@ import {
 	type ReadonlySessionManager,
 	type SessionEntry,
 } from "../session-manager.ts";
+import { type SummaryUsageCall, summaryUsageCall } from "../usage-totals.ts";
 import { completeSummarization, estimateTokens, getSummarizationFailure } from "./compaction.ts";
 import {
 	computeFileLists,
@@ -39,6 +40,7 @@ import {
 export interface BranchSummaryResult {
 	summary?: string;
 	usage?: Usage;
+	usageCalls?: SummaryUsageCall[];
 	readFiles?: string[];
 	modifiedFiles?: string[];
 	aborted?: boolean;
@@ -393,6 +395,7 @@ export async function generateBranchSummary(
 	return {
 		summary: summary || "No summary generated",
 		usage: response.usage,
+		usageCalls: [summaryUsageCall(response)],
 		readFiles,
 		modifiedFiles,
 	};

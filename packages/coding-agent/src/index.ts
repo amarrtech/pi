@@ -404,6 +404,7 @@ export {
 	type ProjectTrustStoreEntry,
 	type ProjectTrustUpdate,
 } from "./core/trust-manager.ts";
+export type { SummaryUsageCall } from "./core/usage-totals.ts";
 export {
 	type ModelRoute,
 	type ModelRouteReason,
